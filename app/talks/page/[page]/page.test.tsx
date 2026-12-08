@@ -49,6 +49,37 @@ describe("TalkListingNumberedPage", () => {
 		expect(html).toContain("galleryPage=2");
 	});
 
+	test("DVD番号の検索と分類で絞り込んだ結果を古い順のままページングする", async () => {
+		const { default: TalkListingNumberedPage } = await import("./page");
+		const matchingTalks = buildTalkGalleryItems(await getTalks()).filter(
+			(talk) =>
+				talk.dvdId.includes("V-1") && talk.collectionId === "monthly_talk",
+		);
+		const html = renderToStaticMarkup(
+			await TalkListingNumberedPage({
+				params: Promise.resolve({ page: "2" }),
+				searchParams: Promise.resolve({
+					query: "V-1",
+					collection: "monthly_talk",
+					fields: "dvdId",
+				}),
+			}),
+		);
+
+		expect(matchingTalks.length).toBeGreaterThan(TALK_LISTING_PAGE_SIZE);
+		expect(extractTalkDetailIds(html)).toEqual(
+			matchingTalks
+				.slice(TALK_LISTING_PAGE_SIZE, TALK_LISTING_PAGE_SIZE * 2)
+				.map(({ id }) => id),
+		);
+		expect(html).toContain('name="fields" checked="" value="dvdId"');
+		expect(html).toContain("検索対象: DVD番号");
+		expect(html).toContain(
+			'href="/talks?query=V-1&amp;collection=monthly_talk&amp;fields=dvdId"',
+		);
+		expect(html).toContain("galleryFields=dvdId&amp;galleryPage=2");
+	});
+
 	test("不正形式と範囲外のページを404にする", async () => {
 		const { default: TalkListingNumberedPage } = await import("./page");
 		const totalPages = Math.max(

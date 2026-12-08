@@ -121,7 +121,58 @@ describe("talk search helpers", () => {
 		expect(result.map((talk) => talk.id)).toEqual(["TALK-1"]);
 	});
 
-	test("検索対象を指定しない場合はタイトル、解説、文字起こしを対象にする", () => {
+	test("DVD番号を通常検索とDVD番号だけの検索で正規化して照合する", () => {
+		const indexedTalks = buildSearchIndex([
+			createDisplayTalk({ id: "TALK-DVD", dvdId: "V-100" }),
+			createDisplayTalk({ id: "TALK-OTHER", dvdId: "V-101" }),
+			createDisplayTalk({ id: "TALK-NO-DVD", dvdId: "" }),
+		]);
+
+		for (const query of ["V-100", "v-100", " Ｖ－１００ "]) {
+			const tokens = tokenizeSearchQuery(query);
+			expect(
+				filterTalksByQuery(indexedTalks, tokens).map(({ id }) => id),
+			).toEqual(["TALK-DVD"]);
+			expect(
+				filterTalksByQuery(indexedTalks, tokens, ["dvdId"]).map(({ id }) => id),
+			).toEqual(["TALK-DVD"]);
+			expect(
+				filterTalksByQuery(indexedTalks, tokens, [
+					"title",
+					"description",
+					"transcript",
+				]),
+			).toEqual([]);
+		}
+	});
+
+	test("DVD番号と他の検索対象の語をAND条件で組み合わせる", () => {
+		const indexedTalks = buildSearchIndex([
+			createDisplayTalk({
+				id: "TALK-MATCH",
+				dvdId: "V-100",
+				title: "慈悲の実践",
+			}),
+			createDisplayTalk({
+				id: "TALK-OTHER-DVD",
+				dvdId: "V-101",
+				title: "慈悲の実践",
+			}),
+			createDisplayTalk({
+				id: "TALK-OTHER-TITLE",
+				dvdId: "V-100",
+				title: "無常観",
+			}),
+		]);
+
+		expect(
+			filterTalksByQuery(indexedTalks, tokenizeSearchQuery("V-100 慈悲")).map(
+				({ id }) => id,
+			),
+		).toEqual(["TALK-MATCH"]);
+	});
+
+	test("検索対象を指定しない場合も話者は対象にしない", () => {
 		const talks = [
 			createDisplayTalk({
 				id: "TALK-1",

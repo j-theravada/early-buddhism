@@ -66,7 +66,10 @@ describe("transcript-aware talk search", () => {
 			],
 		);
 
-		const response = searchTranscriptAwareTalks(searchData, "東京 預流果");
+		const response = searchTranscriptAwareTalks(
+			searchData,
+			"東京 V-001 預流果",
+		);
 
 		expect(response.talkIds).toEqual(["TALK-V-001"]);
 		expect(response.results).toEqual([
@@ -162,27 +165,38 @@ describe("transcript-aware talk search", () => {
 		});
 	});
 
-	test("一致IDを古い順のまま返す", () => {
+	test("DVD番号の検索でも一致IDを古い順にし日付不明は最後にする", () => {
 		const searchData = buildTranscriptAwareSearchData(
 			[
 				createTalk({
 					id: "TALK-NEW",
+					dvdId: "V-100",
 					title: "慈悲の話",
 					recordedOnDate: new Date("2024-01-01T00:00:00.000Z"),
 				}),
 				createTalk({
 					id: "TALK-OLD",
+					dvdId: "V-100",
 					title: "慈悲の実践",
 					recordedOnDate: new Date("2020-01-01T00:00:00.000Z"),
+				}),
+				createTalk({
+					id: "TALK-UNKNOWN",
+					dvdId: "V-100",
+					title: "慈悲の実践",
+					recordedOnDate: null,
 				}),
 			],
 			[],
 		);
 
-		expect(findTranscriptAwareTalkIds(searchData, "慈悲")).toEqual([
-			"TALK-OLD",
-			"TALK-NEW",
-		]);
+		for (const query of ["慈悲", "V-100 慈悲"]) {
+			expect(findTranscriptAwareTalkIds(searchData, query)).toEqual([
+				"TALK-OLD",
+				"TALK-NEW",
+				"TALK-UNKNOWN",
+			]);
+		}
 	});
 
 	test("指定された表示IDだけの文字起こしスニペットを作る", () => {

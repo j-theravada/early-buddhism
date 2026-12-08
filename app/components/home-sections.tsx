@@ -253,7 +253,7 @@ export function TalkSearchSection() {
 						className="search-cancel-none w-full rounded-[30px] border border-[#9d7e4c] bg-white px-5 py-[15px] text-[16px] leading-8 text-[#303030] outline-none placeholder:text-[#888] focus:border-[#d6c6ad] focus:ring-2 focus:ring-[#9d7e4c]/15"
 						id="home-talk-search"
 						name="query"
-						placeholder="キーワードで検索"
+						placeholder="キーワード・DVD番号で検索"
 						type="search"
 					/>
 					<fieldset className="mx-auto mt-3 rounded-sm border border-[#eadfce] bg-white/80 px-3 py-2 text-left">

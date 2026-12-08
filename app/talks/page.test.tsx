@@ -48,6 +48,19 @@ describe("TalksPage", () => {
 		expect(html).not.toContain("検索と全件表示を読み込み中です。");
 	});
 
+	test("通常の検索フォームからDVD番号で動画を検索できる", async () => {
+		const { default: TalksPage } = await import("./page");
+		const html = renderToStaticMarkup(
+			await TalksPage({
+				searchParams: Promise.resolve({ query: "V-100" }),
+			}),
+		);
+
+		expect(extractTalkDetailIds(html)).toEqual(["TALK-V-100-1-0DC40BCA93CA"]);
+		expect(html).toContain("仏教だからできるホスピスケア");
+		expect(html).toContain("全1件中 1〜1件");
+	});
+
 	test("絞り込みなしはself-canonical、条件ありはnoindexでcanonicalを出さない", async () => {
 		const { generateMetadata } = await import("./page");
 		const unfiltered = await generateMetadata({});

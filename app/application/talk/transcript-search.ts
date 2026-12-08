@@ -117,14 +117,6 @@ export function buildTranscriptAwareSearchData(
 	};
 }
 
-function filterTranscriptAwareTalks(
-	searchData: TranscriptAwareSearchData,
-	tokens: string[],
-	fields?: readonly string[],
-): TalkForDisplay[] {
-	return filterTalksByQuery(searchData.indexedTalks, tokens, fields);
-}
-
 function hasTranscriptTokenMatch(
 	searchData: TranscriptAwareSearchData,
 	talkId: string,
@@ -148,7 +140,7 @@ export function findTranscriptAwareTalkIds(
 	const tokens = tokenizeSearchQuery(query);
 	if (tokens.length === 0) return [];
 
-	return filterTranscriptAwareTalks(searchData, tokens, fields).map(
+	return filterTalksByQuery(searchData.indexedTalks, tokens, fields).map(
 		(talk) => talk.id,
 	);
 }

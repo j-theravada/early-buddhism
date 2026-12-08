@@ -145,7 +145,7 @@ describe("TalkListing", () => {
 		expect(html).toContain("アビダンマ ×");
 	});
 
-	test("検索対象にはタイトル、解説、文字起こしだけを表示する", () => {
+	test("検索対象にはタイトル、解説、文字起こし、DVD番号を表示する", () => {
 		const html = renderToStaticMarkup(
 			<TalkListing listing={createListing()} />,
 		);
@@ -159,6 +159,10 @@ describe("TalkListing", () => {
 		expect(html).toMatch(
 			/<input type="checkbox" name="fields" value="transcript"\/>/,
 		);
+		expect(html).toMatch(
+			/<input type="checkbox" name="fields" value="dvdId"\/>/,
+		);
+		expect(html).toContain("DVD番号");
 		expect(html).not.toContain('value="speaker"');
 		expect(html).not.toContain('value="classification"');
 		expect(html).not.toContain('value="theme"');

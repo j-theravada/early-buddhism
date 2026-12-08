@@ -1,33 +1,16 @@
-import type { ContentItemBase } from "../../domain/content/types";
 import type { TalkForDisplay } from "../../domain/talk/types";
 import type { TranscriptCue } from "../../domain/transcript/types";
-
-export type ContentSearchItem = ContentItemBase & {
-	subtitle?: string;
-	dvdId?: string;
-	event?: string;
-	venue?: string;
-	speaker?: string;
-	language?: string;
-	recordedOnFormatted?: string;
-	recordedOnRaw?: string;
-	decadeLabel?: string;
-	themeLabel?: string;
-};
 
 export const SEARCH_FIELD_OPTIONS = [
 	{ id: "title", label: "タイトル" },
 	{ id: "description", label: "解説" },
 	{ id: "transcript", label: "文字起こし" },
+	{ id: "dvdId", label: "DVD番号" },
 ] as const;
 
 export type SearchField = (typeof SEARCH_FIELD_OPTIONS)[number]["id"];
 
-type SearchTextByField = {
-	title: string;
-	description: string;
-	transcript: string;
-};
+type SearchTextByField = Record<SearchField, string>;
 
 export const ALL_SEARCH_FIELDS: readonly SearchField[] =
 	SEARCH_FIELD_OPTIONS.map(({ id }) => id);
@@ -53,13 +36,11 @@ export function areAllSearchFieldsSelected(
 	return normalizeSearchFields(fields).length === ALL_SEARCH_FIELDS.length;
 }
 
-export type IndexedContentItem<TItem extends ContentSearchItem> = {
-	data: TItem;
+export type IndexedTalk = {
+	data: TalkForDisplay;
 	searchText: string;
 	searchTextByField: SearchTextByField;
 };
-
-export type IndexedTalk = IndexedContentItem<TalkForDisplay>;
 
 export type BuildSearchIndexOptions = {
 	extraSearchTextByTalkId?: ReadonlyMap<string, string>;
@@ -99,31 +80,6 @@ export function normalizeForSearch(value: string): string {
 
 function normalizeSearchParts(values: (string | undefined)[]): string {
 	return normalizeForSearch(values.filter(Boolean).join(" "));
-}
-
-function buildSearchTextByField(
-	item: ContentSearchItem,
-	extraSearchText = "",
-): SearchTextByField {
-	return {
-		title: normalizeSearchParts([item.title]),
-		description: normalizeSearchParts([item.description, item.subtitle]),
-		transcript: normalizeSearchParts([extraSearchText]),
-	};
-}
-
-function buildSearchText(searchTextByField: SearchTextByField): string {
-	return normalizeSearchParts(
-		ALL_SEARCH_FIELDS.map((field) => searchTextByField[field]),
-	);
-}
-
-function fuzzyMatch(source: string, query: string): boolean {
-	if (!query) {
-		return true;
-	}
-
-	return source.includes(query);
 }
 
 function normalizeTokens(tokens: string[]): string[] {
@@ -339,18 +295,24 @@ export function buildTranscriptSearchSnippets(
 	return snippets;
 }
 
-export function buildSearchIndex<TItem extends ContentSearchItem>(
-	items: TItem[],
+export function buildSearchIndex(
+	talks: TalkForDisplay[],
 	options: BuildSearchIndexOptions = {},
-): IndexedContentItem<TItem>[] {
-	return items.map((item) => {
-		const searchTextByField = buildSearchTextByField(
-			item,
-			options.extraSearchTextByTalkId?.get(item.id),
-		);
+): IndexedTalk[] {
+	return talks.map((talk) => {
+		const searchTextByField = {
+			title: normalizeSearchParts([talk.title]),
+			description: normalizeSearchParts([talk.description, talk.subtitle]),
+			transcript: normalizeSearchParts([
+				options.extraSearchTextByTalkId?.get(talk.id),
+			]),
+			dvdId: normalizeSearchParts([talk.dvdId]),
+		} satisfies SearchTextByField;
 		return {
-			data: item,
-			searchText: buildSearchText(searchTextByField),
+			data: talk,
+			searchText: normalizeSearchParts(
+				ALL_SEARCH_FIELDS.map((field) => searchTextByField[field]),
+			),
 			searchTextByField,
 		};
 	});
@@ -369,31 +331,23 @@ export function tokenizeSearchQuery(query: string): string[] {
 	return normalized.split(" ").filter(Boolean);
 }
 
-export function filterContentItemsByQuery<TItem extends ContentSearchItem>(
-	indexedItems: IndexedContentItem<TItem>[],
-	tokens: string[],
-	fields?: readonly string[],
-): TItem[] {
-	if (tokens.length === 0) {
-		return indexedItems.map((item) => item.data);
-	}
-	const selectedFields = normalizeSearchFields(fields);
-
-	return indexedItems
-		.filter(({ searchTextByField }) =>
-			tokens.every((token) =>
-				selectedFields.some((field) =>
-					fuzzyMatch(searchTextByField[field], token),
-				),
-			),
-		)
-		.map(({ data }) => data);
-}
-
 export function filterTalksByQuery(
 	indexedTalks: IndexedTalk[],
 	tokens: string[],
 	fields?: readonly string[],
 ): TalkForDisplay[] {
-	return filterContentItemsByQuery(indexedTalks, tokens, fields);
+	if (tokens.length === 0) {
+		return indexedTalks.map((item) => item.data);
+	}
+	const selectedFields = normalizeSearchFields(fields);
+
+	return indexedTalks
+		.filter(({ searchTextByField }) =>
+			tokens.every((token) =>
+				selectedFields.some((field) =>
+					searchTextByField[field].includes(token),
+				),
+			),
+		)
+		.map(({ data }) => data);
 }
