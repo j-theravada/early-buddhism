@@ -1,6 +1,5 @@
-import { trafficReportPeriod } from "../app/application/analytics/traffic";
 import {
-	getBrowserTraffic,
+	getTrafficReport,
 	hasGoogleAnalyticsDataApiConfig,
 } from "../app/infrastructure/analytics/google-analytics";
 
@@ -14,9 +13,11 @@ function validDate(value: string) {
 }
 
 const args = process.argv.slice(2);
-const defaults = trafficReportPeriod(Date.now());
-const [start, end] = args.length ? args : [defaults.start, defaults.end];
-if (args.length > 2 || !validDate(start) || !validDate(end) || start > end) {
+const [start, end] = args;
+if (
+	args.length &&
+	(args.length !== 2 || !validDate(start) || !validDate(end) || start > end)
+) {
 	throw new Error("bun run traffic:report [YYYY-MM-DD YYYY-MM-DD]");
 }
 if (!hasGoogleAnalyticsDataApiConfig()) {
@@ -26,15 +27,19 @@ if (!hasGoogleAnalyticsDataApiConfig()) {
 }
 
 try {
-	const { human, aiReferral, suspectedBot } = await getBrowserTraffic(
-		start,
-		end,
+	const report = await getTrafficReport(
+		args.length ? { start, end } : undefined,
 	);
-	console.log(`初期仏教塾  ${start} 〜 ${end}（日本時間・両端を含む）`);
+	console.log(
+		`初期仏教塾  ${report.start} 〜 ${report.end}（日本時間・両端を含む）`,
+	);
+	console.log(
+		`総ユーザー数 ${report.totalUsers}人　新規ユーザー数 ${report.newUsers}人`,
+	);
 	console.table([
-		{ 分類: "一般の訪問（推定）", ...human },
-		{ 分類: "AI経由の訪問", ...aiReferral },
-		{ 分類: "Bot疑い", ...suspectedBot },
+		{ 分類: "一般の訪問（推定）", ...report.human },
+		{ 分類: "AI経由の訪問", ...report.aiReferral },
+		{ 分類: "Bot疑い", ...report.suspectedBot },
 	]);
 	console.log(
 		"各列はGA4のイベント数です。AIクローラーの巡回数や引用の有無は判定できません。",

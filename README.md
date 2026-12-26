@@ -100,10 +100,10 @@ Dashboard:
 2. Set only subtitle administrators' private metadata to
    `{ "role": "subtitle_admin" }`.
 
-The `/subtitle-admin` layout rejects users without the `subtitle_admin` role.
-Every subtitle-management API route and Server Action must repeat the role
-check; protecting the page layout alone does not protect mutations. Client UI
-receives only the resulting `isSubtitleAdmin` boolean from the authenticated
+The `/subtitle-admin` page checks the `subtitle_admin` role before reading
+analytics or subtitle requests. Every subtitle-management API route and
+Server Action must repeat the role check. The user menu receives only
+the resulting `isSubtitleAdmin` boolean from the authenticated
 `/api/subtitle-admin/access` endpoint.
 
 ### Subtitle corrections
@@ -216,6 +216,12 @@ bun run update-popular-videos
 ```
 
 ## GA4 traffic report
+
+The top of `/subtitle-admin` shows the GA4 total and new user counts for the
+production hostname, with an estimated breakdown of first visits. Configure
+the GA4 read credentials above as production-only secrets in Vercel. The
+server requests `totalUsers` and `newUsers` for the entire date range.
+Both counts include suspected bots. The event breakdown is separate.
 
 Run the report with the GA4 read credentials above. It requires no database
 connection. The default window is 28 days ending three days ago in Japan.

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { aggregateBrowserTraffic } from "./google-analytics";
+import { trafficReportPeriod } from "../../application/analytics/traffic";
+import { aggregateBrowserTraffic, readUserCounts } from "./google-analytics";
 
 const metadata = { timeZone: "Asia/Tokyo" };
 
@@ -28,6 +29,41 @@ function eventRow(
 }
 
 describe("GA4のブラウザ集計", () => {
+	test("日本時間の日付が変わると3日前までの28日間に切り替わる", () => {
+		expect(trafficReportPeriod(Date.parse("2026-12-25T14:59:59Z"))).toEqual({
+			start: "2026-11-25",
+			end: "2026-12-22",
+		});
+		expect(trafficReportPeriod(Date.parse("2026-12-25T15:00:00Z"))).toEqual({
+			start: "2026-11-26",
+			end: "2026-12-23",
+		});
+	});
+
+	test("人数は期間全体の1行を使い、欠損や複数行を0人や合計人数に置き換えない", () => {
+		const row = { metricValues: [{ value: "18" }, { value: "0" }] };
+		const report = { metadata, rows: [row], rowCount: 1 };
+		expect(readUserCounts(report)).toEqual({ totalUsers: 18, newUsers: 0 });
+		expect(() => readUserCounts({ metadata })).toThrow();
+		expect(() =>
+			readUserCounts({ metadata, rows: [row, row], rowCount: 2 }),
+		).toThrow();
+		expect(() =>
+			readUserCounts({
+				...report,
+				metadata: { ...metadata, subjectToThresholding: true },
+			}),
+		).toThrow();
+		for (const value of ["", " ", "-1", "1.5", "NaN"]) {
+			expect(() =>
+				readUserCounts({
+					...report,
+					rows: [{ metricValues: [{ value: "18" }, { value }] }],
+				}),
+			).toThrow();
+		}
+	});
+
 	test("流入元を優先し、一致した端末条件の直接流入だけをBot候補にする", () => {
 		const rows = [
 			eventRow("first_visit", 525, "(direct)"),

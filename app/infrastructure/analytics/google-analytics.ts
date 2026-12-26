@@ -1,5 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { classifyBrowserTraffic } from "../../application/analytics/traffic";
+import {
+	classifyBrowserTraffic,
+	trafficReportPeriod,
+} from "../../application/analytics/traffic";
 import { normalizeTalkId } from "../../domain/talk/id";
 import { SITE_URL } from "../../utils/seo";
 import {
@@ -75,12 +78,15 @@ export function hasGoogleAnalyticsDataApiConfig(): boolean {
 	);
 }
 
-async function runReport(body: string): Promise<RunReportResponse> {
+async function requestAnalytics(
+	method: "runReport" | "batchRunReports",
+	body: string,
+) {
 	const propertyResource = getPropertyResource();
 	const credentials = await getServiceAccountCredentials();
 	const accessToken = await getAccessToken(credentials);
 	const response = await fetch(
-		`${DATA_API_BASE_URL}/${propertyResource}:runReport`,
+		`${DATA_API_BASE_URL}/${propertyResource}:${method}`,
 		{
 			method: "POST",
 			headers: {
@@ -99,8 +105,7 @@ async function runReport(body: string): Promise<RunReportResponse> {
 		);
 	}
 
-	// SAFETY: A successful GA4 runReport response owns this documented optional-field schema.
-	return (await response.json()) as RunReportResponse;
+	return response;
 }
 
 const browserDimensions = [
@@ -119,46 +124,58 @@ function isBrowserEvent(event: string): event is keyof typeof browserEvents {
 	return Object.hasOwn(browserEvents, event);
 }
 
-export async function getBrowserTraffic(startDate: string, endDate: string) {
-	const report = await runReport(
+export async function getTrafficReport(
+	{ start, end } = trafficReportPeriod(Date.now()),
+) {
+	const dateRanges = [{ startDate: start, endDate: end }];
+	const host = {
+		filter: {
+			fieldName: "hostName",
+			stringFilter: { matchType: "EXACT", value: new URL(SITE_URL).hostname },
+		},
+	};
+	const events = {
+		filter: {
+			fieldName: "eventName",
+			inListFilter: { values: Object.keys(browserEvents) },
+		},
+	};
+	const response = await requestAnalytics(
+		"batchRunReports",
 		JSON.stringify({
-			dateRanges: [{ startDate, endDate }],
-			dimensions: browserDimensions.map((name) => ({ name })),
-			metrics: [{ name: "eventCount" }],
-			dimensionFilter: {
-				andGroup: {
-					expressions: [
-						{
-							filter: {
-								fieldName: "hostName",
-								stringFilter: {
-									matchType: "EXACT",
-									value: new URL(SITE_URL).hostname,
-								},
-							},
-						},
-						{
-							filter: {
-								fieldName: "eventName",
-								inListFilter: {
-									values: Object.keys(browserEvents),
-								},
-							},
-						},
-					],
+			requests: [
+				// Users can visit through several channels. Ask GA4 for distinct counts over the whole period.
+				{
+					dateRanges,
+					dimensionFilter: host,
+					metrics: [{ name: "totalUsers" }, { name: "newUsers" }],
+					keepEmptyRows: true,
 				},
-			},
-			limit: 250000,
+				{
+					dateRanges,
+					dimensionFilter: { andGroup: { expressions: [host, events] } },
+					dimensions: browserDimensions.map((name) => ({ name })),
+					metrics: [{ name: "eventCount" }],
+					limit: 250000,
+				},
+			],
 		}),
 	);
-	return aggregateBrowserTraffic(report);
+	// SAFETY: GA4 returns reports in request order. Validate the rows before displaying counts.
+	const { reports } = (await response.json()) as {
+		reports?: RunReportResponse[];
+	};
+	const [users, traffic] = reports ?? [];
+	if (!users || !traffic) throw new Error("Incomplete GA4 traffic report.");
+	return {
+		start,
+		end,
+		...readUserCounts(users),
+		...aggregateBrowserTraffic(traffic),
+	};
 }
 
-export function aggregateBrowserTraffic({
-	metadata,
-	rows = [],
-	rowCount,
-}: RunReportResponse) {
+function checkedRows({ metadata, rows = [], rowCount }: RunReportResponse) {
 	if (
 		metadata?.timeZone !== "Asia/Tokyo" ||
 		metadata.dataLossFromOtherRow ||
@@ -171,19 +188,41 @@ export function aggregateBrowserTraffic({
 		);
 	}
 
+	return rows;
+}
+
+function countValue(value: string | undefined) {
+	const count = Number(value);
+	if (!value?.trim() || !Number.isSafeInteger(count) || count < 0) {
+		throw new Error("Invalid GA4 count.");
+	}
+	return count;
+}
+
+export function readUserCounts(report: RunReportResponse) {
+	const rows = checkedRows(report);
+	const metrics = rows[0]?.metricValues;
+	if (rows.length !== 1 || metrics?.length !== 2) {
+		throw new Error("Missing GA4 user counts.");
+	}
+	return {
+		totalUsers: countValue(metrics[0].value),
+		newUsers: countValue(metrics[1].value),
+	};
+}
+
+export function aggregateBrowserTraffic(report: RunReportResponse) {
 	const totals = {
 		human: { ...browserEvents },
 		aiReferral: { ...browserEvents },
 		suspectedBot: { ...browserEvents },
 	};
-	for (const row of rows) {
+	for (const row of checkedRows(report)) {
 		const [event, channel, source, country, browser, os, resolution, language] =
 			row.dimensionValues?.map((d) => d.value ?? "") ?? [];
-		const count = Number(row.metricValues?.[0]?.value || Number.NaN);
+		const count = countValue(row.metricValues?.[0]?.value);
 		if (
 			!isBrowserEvent(event) ||
-			!Number.isSafeInteger(count) ||
-			count < 0 ||
 			row.dimensionValues?.length !== browserDimensions.length
 		) {
 			throw new Error("Unexpected GA4 traffic report row.");
@@ -207,7 +246,8 @@ export async function getPopularTalkPageViews({
 }: PopularTalkPageViewsOptions = {}): Promise<PopularTalkPageView[]> {
 	const lookbackDays = getPopularVideoLookbackDays();
 
-	const data = await runReport(
+	const response = await requestAnalytics(
+		"runReport",
 		JSON.stringify({
 			dateRanges: [
 				{
@@ -235,6 +275,8 @@ export async function getPopularTalkPageViews({
 			],
 		}),
 	);
+	// SAFETY: A successful GA4 runReport response owns this documented optional-field schema.
+	const data = (await response.json()) as RunReportResponse;
 	return aggregateTalkPageViews(data).slice(0, limit);
 }
 
