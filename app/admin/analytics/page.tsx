@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarDays } from "lucide-react";
+import { ArrowLeft, CalendarDays, Filter } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -20,20 +20,28 @@ export const metadata: Metadata = {
 const periods = [7, DEFAULT_TRAFFIC_DAYS, 90];
 
 type Props = {
-	searchParams?: Promise<{ days?: string | string[] }>;
+	searchParams?: Promise<{
+		days?: string | string[];
+		bots?: string | string[];
+	}>;
 };
+
+function reportUrl(days: number, includeBots: boolean) {
+	return `/admin/analytics?days=${days}${includeBots ? "&bots=include" : ""}`;
+}
 
 export default async function AnalyticsPage({ searchParams }: Props = {}) {
 	const access = await getCurrentAccess();
 	if (!access) redirect("/login?redirect_url=/admin/analytics");
 	if (!access.canViewAnalytics) notFound();
 
-	const requested = (await searchParams)?.days;
+	const query = await searchParams;
+	const includeBots = query?.bots === "include";
 	const days =
-		periods.find((value) => String(value) === requested) ??
+		periods.find((value) => String(value) === query?.days) ??
 		DEFAULT_TRAFFIC_DAYS;
 	const period = trafficReportPeriod(days);
-	const report = await getTrafficReport(period).catch(() => null);
+	const report = await getTrafficReport(period, includeBots).catch(() => null);
 
 	return (
 		<div className="flex min-h-screen flex-col bg-[#faf9f6] text-stone-900">
@@ -47,8 +55,11 @@ export default async function AnalyticsPage({ searchParams }: Props = {}) {
 				</Link>
 				<header className="mt-5 mb-6 flex flex-wrap items-center justify-between gap-4">
 					<div>
-						<h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+						<h1 className="flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight sm:text-3xl">
 							アクセス解析
+							<span className="rounded-md border bg-white px-2 py-1 text-xs font-medium tracking-normal text-stone-700">
+								{includeBots ? "Bot疑いを含む" : "Bot疑いを除外中"}
+							</span>
 						</h1>
 						<p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-600">
 							<CalendarDays aria-hidden className="size-4" />
@@ -56,28 +67,40 @@ export default async function AnalyticsPage({ searchParams }: Props = {}) {
 							<span className="text-xs">日本時間・3日前まで</span>
 						</p>
 					</div>
-					<nav
-						aria-label="集計期間"
-						className="flex w-full gap-1 rounded-xl border border-stone-200 bg-stone-100 p-1 sm:w-auto"
-					>
-						{periods.map((value) => (
-							<Button
-								asChild
-								key={value}
-								variant="ghost"
-								className="flex-1 rounded-lg text-stone-600 aria-[current=page]:bg-white aria-[current=page]:text-stone-950 aria-[current=page]:shadow-sm sm:min-w-20"
+					<div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+						<Button asChild variant="outline" className="grow sm:grow-0">
+							<Link
+								href={reportUrl(days, !includeBots)}
+								prefetch={false}
+								scroll={false}
 							>
-								<Link
-									href={`/admin/analytics?days=${value}`}
-									aria-current={value === days ? "page" : undefined}
-									prefetch={false}
-									scroll={false}
+								<Filter aria-hidden />
+								{includeBots ? "Bot疑いを除外する" : "Bot疑いを含める"}
+							</Link>
+						</Button>
+						<nav
+							aria-label="集計期間"
+							className="flex w-full gap-1 rounded-xl border border-stone-200 bg-stone-100 p-1 sm:w-auto"
+						>
+							{periods.map((value) => (
+								<Button
+									asChild
+									key={value}
+									variant="ghost"
+									className="flex-1 rounded-lg text-stone-600 aria-[current=page]:bg-white aria-[current=page]:text-stone-950 aria-[current=page]:shadow-sm sm:min-w-20"
 								>
-									{value}日間
-								</Link>
-							</Button>
-						))}
-					</nav>
+									<Link
+										href={reportUrl(value, includeBots)}
+										aria-current={value === days ? "page" : undefined}
+										prefetch={false}
+										scroll={false}
+									>
+										{value}日間
+									</Link>
+								</Button>
+							))}
+						</nav>
+					</div>
 				</header>
 				{report ? (
 					<div className="space-y-5">

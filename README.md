@@ -224,8 +224,11 @@ The `/admin/analytics` page shows 7, 28 or 90 days of GA4 data for the
 production hostname. Configure the GA4 read credentials above as
 production-only secrets in Vercel. The server requests `totalUsers` and
 `newUsers` for the entire period and separately by day. The headline
-counts include suspected bots and deduplicate users across days. A missing
-day appears as a gap in the chart and a dash in the table. The donut shows
+counts deduplicate users across days. Suspected bot traffic is excluded by
+default. GA4 applies the filter before counting users. The **Bot疑いを含める**
+link restores the unfiltered view and keeps that choice across date changes.
+The chart, table and event percentages use the same scope. A missing day
+appears as a gap in the chart and a dash in the table. The donut shows
 the estimated breakdown of first visits, session starts or video starts as
 a share of the selected event's count over the same period.
 
@@ -236,6 +239,7 @@ Both dates are inclusive.
 ```bash
 bun run traffic:report
 bun run traffic:report 2026-11-26 2026-12-23
+bun run traffic:report --include-bots
 ```
 
 The report counts `first_visit`, `session_start` and `video_start` events on

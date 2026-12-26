@@ -35,7 +35,11 @@ const categories = [
 ] as const;
 
 type Events = Record<(typeof events)[number]["key"], number>;
-type EventTotals = Record<(typeof categories)[number]["key"], Events>;
+type EventTotals = {
+	human: Events;
+	aiReferral: Events;
+	suspectedBot: Events | null;
+};
 
 function shortDate(date: string) {
 	return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
@@ -140,7 +144,7 @@ export function UserTrend({
 				</ComposedChart>
 			</ChartContainer>
 			<p className="mt-4 text-xs leading-5 text-stone-600">
-				期間内の重複を除き、Bot疑いを含みます。
+				期間中に複数回訪れた人も1人として集計します。
 				{daily.some((row) => row.totalUsers === null) &&
 					"欠測日は表に「—」と表示します。"}
 			</p>
@@ -170,11 +174,10 @@ export function EventBreakdown(traffic: EventTotals) {
 					))}
 				</TabsList>
 				{events.map(({ key, label }) => {
-					const slices = categories.map(({ key: category, name, fill }) => ({
-						name,
-						fill,
-						count: traffic[category][key],
-					}));
+					const slices = categories.flatMap(({ key: category, name, fill }) => {
+						const counts = traffic[category];
+						return counts ? [{ name, fill, count: counts[key] }] : [];
+					});
 					const sum = slices.reduce((n, row) => n + row.count, 0);
 					return (
 						<TabsContent value={key} key={key}>

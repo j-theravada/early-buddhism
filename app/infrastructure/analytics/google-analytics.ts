@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import {
-	classifyBrowserTraffic,
 	type DailyUsers,
 	trafficReportPeriod,
 } from "../../application/analytics/traffic";
@@ -109,30 +108,86 @@ async function requestAnalytics(
 	return response;
 }
 
-const browserDimensions = [
-	"eventName",
-	"sessionDefaultChannelGroup",
-	"sessionSource",
-	"country",
-	"browser",
-	"operatingSystem",
-	"screenResolution",
-	"language",
-];
 const browserEvents = { first_visit: 0, session_start: 0, video_start: 0 };
 
 function isBrowserEvent(event: string): event is keyof typeof browserEvents {
 	return Object.hasOwn(browserEvents, event);
 }
 
-export async function getTrafficReport({ start, end } = trafficReportPeriod()) {
-	const dateRanges = [{ startDate: start, endDate: end }];
-	const host = {
+export type DimensionFilter =
+	| {
+			filter: {
+				fieldName: string;
+				stringFilter: {
+					value: string;
+					matchType: "EXACT" | "PARTIAL_REGEXP";
+					caseSensitive: boolean;
+				};
+			};
+	  }
+	| { filter: { fieldName: string; inListFilter: { values: string[] } } }
+	| { andGroup: { expressions: DimensionFilter[] } }
+	| { orGroup: { expressions: DimensionFilter[] } }
+	| { notExpression: DimensionFilter };
+
+function all(...expressions: DimensionFilter[]): DimensionFilter {
+	return { andGroup: { expressions } };
+}
+
+function anyOf(...expressions: DimensionFilter[]): DimensionFilter {
+	return { orGroup: { expressions } };
+}
+
+function exact(fieldName: string, value: string): DimensionFilter {
+	return {
 		filter: {
-			fieldName: "hostName",
-			stringFilter: { matchType: "EXACT", value: new URL(SITE_URL).hostname },
+			fieldName,
+			stringFilter: { value, matchType: "EXACT", caseSensitive: true },
 		},
 	};
+}
+
+const aiReferral = anyOf(exact("sessionDefaultChannelGroup", "AI Assistant"), {
+	filter: {
+		fieldName: "sessionSource",
+		stringFilter: {
+			matchType: "PARTIAL_REGEXP",
+			value: String.raw`(?:^|\.)(?:chatgpt\.com|chat\.openai\.com|claude\.ai|perplexity\.ai|gemini\.google\.com|copilot\.microsoft\.com|grok\.com|chat\.deepseek\.com)$|^(?:chatgpt|claude|perplexity|gemini|copilot|grok|deepseek)$`,
+			caseSensitive: false,
+		},
+	},
+});
+
+// These two Direct traffic clusters were observed on this property in December 2026.
+const botProfile = all(
+	exact("sessionDefaultChannelGroup", "Direct"),
+	exact("browser", "Chrome"),
+	exact("operatingSystem", "Windows"),
+	anyOf(
+		all(
+			exact("country", "China"),
+			exact("language", "Chinese"),
+			exact("screenResolution", "1600x1600"),
+		),
+		all(
+			exact("country", "Singapore"),
+			exact("language", "English"),
+			exact("screenResolution", "1280x1200"),
+		),
+	),
+);
+
+// AI referrals take precedence, including tagged links classified as Direct.
+const suspectedBot = all(botProfile, { notExpression: aiReferral });
+const human = { notExpression: anyOf(aiReferral, botProfile) };
+
+export function trafficReportRequests(
+	start: string,
+	end: string,
+	includeBots: boolean,
+) {
+	const dateRanges = [{ startDate: start, endDate: end }];
+	const host = exact("hostName", new URL(SITE_URL).hostname);
 	const events = {
 		filter: {
 			fieldName: "eventName",
@@ -141,40 +196,52 @@ export async function getTrafficReport({ start, end } = trafficReportPeriod()) {
 	};
 	const usersRequest = {
 		dateRanges,
-		dimensionFilter: host,
+		dimensionFilter: includeBots
+			? host
+			: all(host, { notExpression: suspectedBot }),
 		metrics: [{ name: "totalUsers" }, { name: "newUsers" }],
 		keepEmptyRows: true,
 	};
+	const categories = includeBots
+		? [human, aiReferral, suspectedBot]
+		: [human, aiReferral];
+	return [
+		// Apply the exclusion before GA4 deduplicates users, both across the period and per day.
+		usersRequest,
+		{ ...usersRequest, dimensions: [{ name: "date" }] },
+		...categories.map((category) => ({
+			dateRanges,
+			dimensionFilter: all(host, events, category),
+			dimensions: [{ name: "eventName" }],
+			metrics: [{ name: "eventCount" }],
+		})),
+	];
+}
+
+export async function getTrafficReport(
+	{ start, end } = trafficReportPeriod(),
+	includeBots = false,
+) {
+	const requests = trafficReportRequests(start, end, includeBots);
 	const response = await requestAnalytics(
 		"batchRunReports",
-		JSON.stringify({
-			requests: [
-				// Distinct users across the period cannot be recovered by summing daily counts.
-				usersRequest,
-				{ ...usersRequest, dimensions: [{ name: "date" }] },
-				{
-					dateRanges,
-					dimensionFilter: { andGroup: { expressions: [host, events] } },
-					dimensions: browserDimensions.map((name) => ({ name })),
-					metrics: [{ name: "eventCount" }],
-					limit: 250000,
-				},
-			],
-		}),
+		JSON.stringify({ requests }),
 	);
 	// SAFETY: GA4 returns reports in request order. Validate the rows before displaying counts.
 	const { reports } = (await response.json()) as {
 		reports?: RunReportResponse[];
 	};
-	const [users, dailyUsers, traffic] = reports ?? [];
-	if (!users || !dailyUsers || !traffic)
+	if (reports?.length !== requests.length)
 		throw new Error("Incomplete GA4 traffic report.");
+	const [users, dailyUsers, general, ai, bot] = reports;
 	return {
 		start,
 		end,
 		...readUserCounts(users),
 		daily: readDailyUsers(dailyUsers, start, end),
-		...aggregateBrowserTraffic(traffic),
+		human: readEventCounts(general),
+		aiReferral: readEventCounts(ai),
+		suspectedBot: includeBots ? readEventCounts(bot) : null,
 	};
 }
 
@@ -246,34 +313,20 @@ export function readDailyUsers(
 	return Array.from(days.values());
 }
 
-export function aggregateBrowserTraffic(report: RunReportResponse) {
-	const totals = {
-		human: { ...browserEvents },
-		aiReferral: { ...browserEvents },
-		suspectedBot: { ...browserEvents },
-	};
+export function readEventCounts(report: RunReportResponse) {
+	const counts = { ...browserEvents };
 	for (const row of checkedRows(report)) {
-		const [event, channel, source, country, browser, os, resolution, language] =
-			row.dimensionValues?.map((d) => d.value ?? "") ?? [];
-		const count = countValue(row.metricValues?.[0]?.value);
+		const event = row.dimensionValues?.[0]?.value ?? "";
 		if (
 			!isBrowserEvent(event) ||
-			row.dimensionValues?.length !== browserDimensions.length
+			row.dimensionValues?.length !== 1 ||
+			row.metricValues?.length !== 1
 		) {
 			throw new Error("Unexpected GA4 traffic report row.");
 		}
-		const kind = classifyBrowserTraffic(
-			channel,
-			source,
-			country,
-			browser,
-			os,
-			resolution,
-			language,
-		);
-		totals[kind][event] += count;
+		counts[event] += countValue(row.metricValues[0].value);
 	}
-	return totals;
+	return counts;
 }
 
 export async function getPopularTalkPageViews({

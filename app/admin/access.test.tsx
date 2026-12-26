@@ -82,28 +82,58 @@ test("GA4のユーザー数と初回訪問の内訳を別の単位で表示す�
 		privateMetadata: { roles: ["analytics_viewer"] },
 	});
 	const period = trafficReportPeriod();
-	spyOn(analytics, "getTrafficReport").mockResolvedValue({
+	const getReport = spyOn(analytics, "getTrafficReport").mockResolvedValue({
 		...period,
 		daily: [{ date: period.end, totalUsers: 58, newUsers: 6 }],
 		totalUsers: 1200,
 		newUsers: 25,
 		human: { first_visit: 21, session_start: 1500, video_start: 12 },
 		aiReferral: { first_visit: 3, session_start: 6, video_start: 1 },
-		suspectedBot: { first_visit: 2, session_start: 2, video_start: 0 },
+		suspectedBot: null,
 	});
-	const html = renderToStaticMarkup(await AnalyticsPage()).replace(
-		/<[^>]+>/g,
-		"",
-	);
+	const markup = renderToStaticMarkup(await AnalyticsPage());
+	expect(getReport).toHaveBeenCalledWith(period, false);
+	expect(markup).toContain('href="/admin/analytics?days=28&amp;bots=include"');
+	const html = markup.replace(/<[^>]+>/g, "");
+	expect(html).toContain("Bot疑いを除外中");
 	expect(html).toContain(`${period.start} 〜 ${period.end}`);
 	expect(html).toContain(`${period.end}58人6人`);
-	expect(html).toContain("初回訪問26件");
-	expect(html).toContain("80.8%");
+	expect(html).toContain("初回訪問24件");
+	expect(html).toContain("87.5%");
 	expect(html).toContain("総ユーザー数1,200人");
 	expect(html).toContain("新規ユーザー数25人");
 	expect(html).toContain("一般 21件");
 	expect(html).toContain("AI経由 3件");
-	expect(html).toContain("Bot疑い 2件");
+	expect(html).not.toMatch(/Bot疑い [\d,]+件/);
+});
+
+test("Bot疑いを含める選択は期間変更でも維持し、除外に戻せる", async () => {
+	currentUser.mockResolvedValue({
+		id: "viewer",
+		privateMetadata: { roles: ["analytics_viewer"] },
+	});
+	const period = trafficReportPeriod(7);
+	const counts = { first_visit: 1, session_start: 1, video_start: 0 };
+	const getReport = spyOn(analytics, "getTrafficReport").mockResolvedValue({
+		...period,
+		daily: [],
+		totalUsers: 3,
+		newUsers: 3,
+		human: counts,
+		aiReferral: counts,
+		suspectedBot: { ...counts, first_visit: 2 },
+	});
+	const page = await AnalyticsPage({
+		searchParams: Promise.resolve({ days: "7", bots: "include" }),
+	});
+	const markup = renderToStaticMarkup(page);
+	expect(getReport).toHaveBeenCalledWith(period, true);
+	expect(markup).toContain('href="/admin/analytics?days=90&amp;bots=include"');
+	expect(markup).toContain('href="/admin/analytics?days=7"');
+	const text = markup.replace(/<[^>]+>/g, "");
+	expect(text).toContain("Bot疑いを含む");
+	expect(text).toContain("初回訪問4件");
+	expect(text).toContain("Bot疑い 2件50.0%");
 });
 
 test("集計は指定可能な期間に限り、0件の割合や欠測日の人数を作らない", async () => {
@@ -120,19 +150,20 @@ test("集計は指定可能な期間に限り、0件の割合や欠測日の人�
 			newUsers: 0,
 			human: noEvents,
 			aiReferral: noEvents,
-			suspectedBot: noEvents,
+			suspectedBot: null,
 		}),
 	);
 	for (const days of ["7", "90", "99999"]) {
 		const page = await AnalyticsPage({
-			searchParams: Promise.resolve({ days }),
+			searchParams: Promise.resolve({ days, bots: "invalid" }),
 		});
 		const html = renderToStaticMarkup(page).replace(/<[^>]+>/g, "");
 		const period = trafficReportPeriod(days === "99999" ? 28 : Number(days));
-		expect(getReport).toHaveBeenLastCalledWith(period);
+		expect(getReport).toHaveBeenLastCalledWith(period, false);
 		expect(html).toContain(`${period.end}——`);
 		expect(html).toContain("初回訪問0件");
-		expect(html).toContain("Bot疑い 0件—");
+		expect(html).toContain("一般 0件—");
+		expect(html).not.toContain("Bot疑い 0件");
 		expect(html).not.toContain("NaN");
 	}
 });

@@ -1,33 +1,38 @@
 import { describe, expect, test } from "bun:test";
 import { trafficReportPeriod } from "../../application/analytics/traffic";
 import {
-	aggregateBrowserTraffic,
+	type DimensionFilter,
 	readDailyUsers,
+	readEventCounts,
 	readUserCounts,
+	trafficReportRequests,
 } from "./google-analytics";
 
 const metadata = { timeZone: "Asia/Tokyo" };
 
-function eventRow(
-	event: string,
-	count: number,
-	source: string,
-	channel = "Direct",
-	country = "China",
-	resolution = "1600x1600",
-	language = "Chinese",
-) {
+// Evaluate the actual request filters against fixtures, including the user queries.
+function matches(
+	rule: DimensionFilter,
+	dimensions: ReadonlyMap<string, string>,
+): boolean {
+	if ("andGroup" in rule)
+		return rule.andGroup.expressions.every((item) => matches(item, dimensions));
+	if ("orGroup" in rule)
+		return rule.orGroup.expressions.some((item) => matches(item, dimensions));
+	if ("notExpression" in rule) return !matches(rule.notExpression, dimensions);
+	const { filter } = rule;
+	const field = dimensions.get(filter.fieldName) ?? "";
+	if ("inListFilter" in filter)
+		return filter.inListFilter.values.includes(field);
+	const { value, matchType, caseSensitive } = filter.stringFilter;
+	if (matchType === "PARTIAL_REGEXP")
+		return new RegExp(value, caseSensitive ? "" : "i").test(field);
+	return field === value;
+}
+
+function eventRow(event: string, count: number) {
 	return {
-		dimensionValues: [
-			event,
-			channel,
-			source,
-			country,
-			"Chrome",
-			"Windows",
-			resolution,
-			language,
-		].map((value) => ({ value })),
+		dimensionValues: [{ value: event }],
 		metricValues: [{ value: String(count) }],
 	};
 }
@@ -117,64 +122,105 @@ describe("GA4のブラウザ集計", () => {
 		}
 	});
 
-	test("流入元を優先し、一致した端末条件の直接流入だけをBot候補にする", () => {
-		const rows = [
-			eventRow("first_visit", 525, "(direct)"),
-			eventRow(
-				"first_visit",
-				433,
-				"(direct)",
-				"Direct",
-				"Singapore",
-				"1280x1200",
-				"English",
-			),
-			eventRow("first_visit", 4, "(direct)", "Direct", "China", "1920x1080"),
-			eventRow(
-				"first_visit",
-				5,
-				"(direct)",
-				"Direct",
-				"China",
-				"1600x1600",
-				"Japanese",
-			),
-			eventRow("first_visit", 6, "(direct)", "Direct", "Japan"),
-			eventRow("first_visit", 7, "example.org", "Referral"),
-			eventRow("first_visit", 8, "chatgpt.com.example.org", "Referral"),
-			eventRow("first_visit", 9, "chatgpt"),
-			eventRow("session_start", 1, "chatgpt.com", "Referral"),
-			eventRow("session_start", 2, "app.perplexity.ai", "Referral"),
-			eventRow("session_start", 3, "other.example", "AI Assistant"),
-			eventRow("video_start", 4, "gemini", "Unassigned"),
-		];
-		expect(
-			aggregateBrowserTraffic({ metadata, rows, rowCount: rows.length }),
-		).toEqual({
-			human: { first_visit: 30, session_start: 0, video_start: 0 },
-			aiReferral: { first_visit: 9, session_start: 6, video_start: 4 },
-			suspectedBot: { first_visit: 958, session_start: 0, video_start: 0 },
+	test("期間の人数・日別の人数・内訳で同じBot条件を適用し、AI経由を優先する", () => {
+		const direct = {
+			hostName: "early-buddhism.j-theravada.com",
+			eventName: "first_visit",
+			sessionDefaultChannelGroup: "Direct",
+			sessionSource: "(direct)",
+			browser: "Chrome",
+			operatingSystem: "Windows",
+			country: "China",
+			language: "Chinese",
+			screenResolution: "1600x1600",
+		};
+		for (const includeBots of [false, true]) {
+			const requests = trafficReportRequests(
+				"2026-11-26",
+				"2026-12-23",
+				includeBots,
+			);
+			expect(requests).toHaveLength(includeBots ? 5 : 4);
+			expect(requests[0]).not.toHaveProperty("dimensions");
+			expect(requests[1]).toHaveProperty("dimensions", [{ name: "date" }]);
+			const check = (
+				changes: Partial<typeof direct>,
+				expected: "human" | "ai" | "bot" | null,
+			) => {
+				const dimensions = new Map(Object.entries({ ...direct, ...changes }));
+				const included =
+					expected !== null && (expected !== "bot" || includeBots);
+				const [period, day, human, ai, bot] = requests.map(
+					({ dimensionFilter }) => matches(dimensionFilter, dimensions),
+				);
+				expect([period, day]).toEqual([included, included]);
+				expect([human, ai, bot ?? false]).toEqual([
+					expected === "human",
+					expected === "ai",
+					expected === "bot" && includeBots,
+				]);
+			};
+			check({}, "bot");
+			check(
+				{
+					country: "Singapore",
+					language: "English",
+					screenResolution: "1280x1200",
+				},
+				"bot",
+			);
+			check({ screenResolution: "1920x1080" }, "human");
+			check({ language: "Japanese" }, "human");
+			check({ country: "Japan" }, "human");
+			check({ browser: "Safari" }, "human");
+			check({ operatingSystem: "Macintosh" }, "human");
+			check({ sessionDefaultChannelGroup: "Referral" }, "human");
+			check(
+				{
+					sessionDefaultChannelGroup: "Referral",
+					sessionSource: "chatgpt.com.example.org",
+				},
+				"human",
+			);
+			check({ sessionSource: "chatgpt" }, "ai");
+			check({ sessionSource: "ChatGPT.com" }, "ai");
+			check(
+				{ sessionSource: "app.perplexity.ai", eventName: "session_start" },
+				"ai",
+			);
+			check({ sessionDefaultChannelGroup: "AI Assistant" }, "ai");
+			check({ sessionSource: "gemini", eventName: "video_start" }, "ai");
+			check({ hostName: "example.org" }, null);
+		}
+	});
+
+	test("区分ごとにGA4のイベント件数を読み取る", () => {
+		const rows = [eventRow("video_start", 4), eventRow("first_visit", 9)];
+		expect(readEventCounts({ metadata, rows, rowCount: 2 })).toEqual({
+			first_visit: 9,
+			session_start: 0,
+			video_start: 4,
 		});
 	});
 
 	test("欠損やサンプリングされたデータを確定値として出さない", () => {
-		expect(aggregateBrowserTraffic({ metadata }).human.first_visit).toBe(0);
-		expect(() => aggregateBrowserTraffic({ metadata, rowCount: 1 })).toThrow();
+		expect(readEventCounts({ metadata }).first_visit).toBe(0);
+		expect(() => readEventCounts({ metadata, rowCount: 1 })).toThrow();
 		expect(() =>
-			aggregateBrowserTraffic({
+			readEventCounts({
 				metadata: { ...metadata, dataLossFromOtherRow: true },
 			}),
 		).toThrow();
 		expect(() =>
-			aggregateBrowserTraffic({
+			readEventCounts({
 				metadata: { ...metadata, samplingMetadatas: [{}] },
 			}),
 		).toThrow();
 		expect(() =>
-			aggregateBrowserTraffic({
+			readEventCounts({
 				metadata,
 				rowCount: 1,
-				rows: [eventRow("other", 1, "example.org")],
+				rows: [eventRow("other", 1)],
 			}),
 		).toThrow();
 	});
