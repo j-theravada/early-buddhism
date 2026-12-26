@@ -1,8 +1,7 @@
-import { auth, clerkClient } from "@clerk/nextjs/server";
+import { clerkClient } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Suspense } from "react";
 import { buildTalkDetailPageData } from "../application/talk/detail";
 import { buildTranscriptCueHref } from "../application/talk/links";
 import {
@@ -11,13 +10,12 @@ import {
 } from "../application/transcript/change-request";
 import { buildCueTimeHref } from "../application/transcript/presentation";
 import SimplePageLayout from "../components/simple-page-layout";
-import { currentUserIsSubtitleAdmin } from "../infrastructure/auth/server";
+import { getCurrentAccess } from "../infrastructure/auth/server";
 import { getTalkById } from "../infrastructure/talk/repository";
 import { getTranscriptChangeRequestRepository } from "../infrastructure/transcript/change-request-repository";
 import SubtitleAdminChangeRequestList, {
 	type SubtitleAdminChangeRequestItem,
 } from "./change-request-list";
-import UserSummary from "./user-summary";
 
 export const metadata: Metadata = {
 	title: "字幕管理",
@@ -122,9 +120,10 @@ async function buildRequestItem(
 }
 
 export default async function SubtitleAdminPage() {
-	const { userId } = await auth();
-	if (!userId) redirect("/login?redirect_url=/subtitle-admin");
-	if (!(await currentUserIsSubtitleAdmin())) notFound();
+	const access = await getCurrentAccess();
+	if (!access) redirect("/login?redirect_url=/subtitle-admin");
+	if (!access.isSubtitleAdmin) notFound();
+	const { userId } = access;
 
 	const repository = getTranscriptChangeRequestRepository();
 	const requestsByStatus = await Promise.all(
@@ -154,9 +153,6 @@ export default async function SubtitleAdminPage() {
 					アカウントとセキュリティ設定
 				</Link>
 			</div>
-			<Suspense fallback={<output>ユーザー数を取得しています…</output>}>
-				<UserSummary />
-			</Suspense>
 			<SubtitleAdminChangeRequestList
 				currentReviewer={usersById.get(userId) ?? fallbackUser(userId)}
 				initialRequests={requests}

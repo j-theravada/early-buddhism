@@ -5,7 +5,7 @@ import { clerkNextjsMock } from "../testing/clerk-nextjs-mock";
 mock.module("@clerk/nextjs", () => clerkNextjsMock);
 
 const { default: Header } = await import("./header");
-const { SignedInUserMenu } = await import("./auth-nav");
+const { default: AuthNav } = await import("./auth-nav");
 
 test("ヘッダーの認証導線とユーザーメニュー内の視聴履歴を描画する", () => {
 	const html = renderToStaticMarkup(<Header />);
@@ -17,19 +17,18 @@ test("ヘッダーの認証導線とユーザーメニュー内の視聴履歴�
 	expect(html).not.toContain("x.com/EarlyBuddhism");
 });
 
-test("字幕管理者だけユーザーメニューに字幕管理を表示する", () => {
-	const adminHtml = renderToStaticMarkup(
-		<SignedInUserMenu isSubtitleAdmin={true} />,
-	);
-	const userHtml = renderToStaticMarkup(
-		<SignedInUserMenu isSubtitleAdmin={false} />,
-	);
-
-	expect(adminHtml).toContain(
-		'data-user-button-link="true" href="/subtitle-admin"',
-	);
-	expect(adminHtml).toContain("字幕管理");
-	expect(adminHtml).toContain('href="/history"');
-	expect(userHtml).not.toContain('href="/subtitle-admin"');
-	expect(userHtml).toContain('href="/history"');
+test("ユーザーメニューの字幕管理とアクセス解析を権限ごとに表示する", () => {
+	for (const isSubtitleAdmin of [false, true]) {
+		for (const canViewAnalytics of [false, true]) {
+			const html = renderToStaticMarkup(
+				<AuthNav
+					variant="desktop"
+					access={{ isSubtitleAdmin, canViewAnalytics }}
+				/>,
+			);
+			expect(html.includes('href="/subtitle-admin"')).toBe(isSubtitleAdmin);
+			expect(html.includes('href="/admin/analytics"')).toBe(canViewAnalytics);
+			expect(html).toContain('href="/history"');
+		}
+	}
 });

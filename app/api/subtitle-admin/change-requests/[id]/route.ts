@@ -1,11 +1,10 @@
-import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { parseTranscriptChangeRequestReviewInput } from "../../../../application/transcript/change-request";
 import {
 	approveTranscriptChangeRequest,
 	TranscriptChangeRequestReviewError,
 } from "../../../../application/transcript/review-change-request";
-import { currentUserIsSubtitleAdmin } from "../../../../infrastructure/auth/server";
+import { getCurrentAccess } from "../../../../infrastructure/auth/server";
 import {
 	assertGeneratedDataWorkflowConfig,
 	getGeneratedDataWorkflowDispatcher,
@@ -34,20 +33,21 @@ function reviewErrorResponse(error: TranscriptChangeRequestReviewError) {
 }
 
 export async function PATCH(request: Request, { params }: RouteContext) {
-	const { userId } = await auth();
-	if (!userId) {
+	const access = await getCurrentAccess();
+	if (!access) {
 		return NextResponse.json(
 			{ error: "Unauthorized" },
 			{ status: 401, headers: PRIVATE_HEADERS },
 		);
 	}
-	if (!(await currentUserIsSubtitleAdmin())) {
+	if (!access.isSubtitleAdmin) {
 		return NextResponse.json(
 			{ error: "Forbidden" },
 			{ status: 403, headers: PRIVATE_HEADERS },
 		);
 	}
 
+	const { userId } = access;
 	let body: unknown;
 	try {
 		body = await request.json();

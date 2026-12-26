@@ -93,18 +93,21 @@ NEXT_PUBLIC_CLERK_SIGN_IN_URL=/login
 NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 ```
 
-The same Clerk application serves regular users and administrators. In the Clerk
-Dashboard:
+Keep Clerk access mode open for regular sign-ups. In the Clerk Dashboard,
+set `roles` in each user's **private metadata**. Preserve unrelated keys.
 
-1. Keep **Access mode** open so regular users can sign up.
-2. Set only subtitle administrators' private metadata to
-   `{ "role": "subtitle_admin" }`.
+| Access          | Private metadata                                  | Page               |
+| --------------- | ------------------------------------------------- | ------------------ |
+| Subtitle review | `{"roles":["subtitle_admin"]}`                    | `/subtitle-admin`  |
+| GA4 reports     | `{"roles":["analytics_viewer"]}`                  | `/admin/analytics` |
+| Both            | `{"roles":["subtitle_admin","analytics_viewer"]}` | Both pages         |
+| Neither         | `{"roles":[]}`                                    | Neither page       |
 
-The `/subtitle-admin` page checks the `subtitle_admin` role before reading
-analytics or subtitle requests. Every subtitle-management API route and
-Server Action must repeat the role check. The user menu receives only
-the resulting `isSubtitleAdmin` boolean from the authenticated
-`/api/subtitle-admin/access` endpoint.
+An existing singular `role` works when `roles` is absent. An explicit `roles`
+list replaces it. Remove the old `role` key when switching to a list.
+The server checks access before loading protected data or reviewing a
+subtitle request. The user menu reads only the two permission flags from
+`/api/admin/access`.
 
 ### Subtitle corrections
 
@@ -217,7 +220,7 @@ bun run update-popular-videos
 
 ## GA4 traffic report
 
-The top of `/subtitle-admin` shows the GA4 total and new user counts for the
+The `/admin/analytics` page shows the GA4 total and new user counts for the
 production hostname, with an estimated breakdown of first visits. Configure
 the GA4 read credentials above as production-only secrets in Vercel. The
 server requests `totalUsers` and `newUsers` for the entire date range.

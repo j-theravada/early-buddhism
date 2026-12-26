@@ -1,26 +1,48 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
+import { useEffect, useState } from "react";
+import type { AdminAccess } from "../../application/auth/admin-access";
 
 export function useIsSignedIn(): boolean {
 	return useAuth().isSignedIn === true;
 }
 
-export async function getSubtitleAdminAccess(
-	signal?: AbortSignal,
-): Promise<boolean> {
-	const response = await fetch("/api/subtitle-admin/access", {
+async function fetchAdminAccess(
+	signal: AbortSignal,
+): Promise<AdminAccess | null> {
+	const response = await fetch("/api/admin/access", {
 		cache: "no-store",
 		signal,
 	});
-	if (!response.ok) {
-		return false;
-	}
+	if (!response.ok) return null;
 
-	// SAFETY: This same-origin endpoint owns the response schema; a missing or
-	// malformed property fails the strict equality check below.
-	const body = (await response.json()) as {
-		isSubtitleAdmin?: unknown;
-	} | null;
-	return body?.isSubtitleAdmin === true;
+	// SAFETY: Only literal true values from the same-origin endpoint enable menu links.
+	const body = (await response.json()) as Partial<AdminAccess> | null;
+	return {
+		isSubtitleAdmin: body?.isSubtitleAdmin === true,
+		canViewAnalytics: body?.canViewAnalytics === true,
+	};
+}
+
+export function useAdminAccess(): AdminAccess | null {
+	const { userId } = useAuth();
+	const [menu, setMenu] = useState<{
+		userId: string;
+		access: AdminAccess | null;
+	} | null>(null);
+
+	useEffect(() => {
+		if (!userId) return;
+		const controller = new AbortController();
+		void fetchAdminAccess(controller.signal)
+			.catch(() => null)
+			.then((access) => {
+				if (!controller.signal.aborted) setMenu({ userId, access });
+				return undefined;
+			});
+		return () => controller.abort();
+	}, [userId]);
+
+	return menu && menu.userId === userId ? menu.access : null;
 }

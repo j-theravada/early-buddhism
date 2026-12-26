@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SUMANASARA_JA_NAME } from "../domain/teacher/sumanasara";
-import { useIsSignedIn } from "../infrastructure/auth/client";
+import { useAdminAccess, useIsSignedIn } from "../infrastructure/auth/client";
 import { migrateLegacyWatchHistory } from "../infrastructure/watch-history/legacy-migration";
 import AuthNav from "./auth-nav";
 
@@ -18,6 +18,7 @@ const navLinks = [
 
 export default function Header() {
 	const isSignedIn = useIsSignedIn();
+	const access = useAdminAccess();
 	const [isScrolled, setIsScrolled] = useState(false);
 	const isScrolledRef = useRef(false);
 
@@ -98,7 +99,7 @@ export default function Header() {
 							{link.label}
 						</Link>
 					))}
-					<AuthNav variant="desktop" />
+					<AuthNav access={access} variant="desktop" />
 				</nav>
 
 				<details className="group lg:hidden">
@@ -146,7 +147,7 @@ export default function Header() {
 								{link.label}
 							</Link>
 						))}
-						<AuthNav variant="mobile" />
+						<AuthNav access={access} variant="mobile" />
 					</nav>
 				</details>
 			</div>

@@ -1,7 +1,8 @@
 import { currentUser } from "@clerk/nextjs/server";
-import { hasSubtitleAdminRole } from "../../application/auth/subtitle-admin";
+import { adminAccessFor } from "../../application/auth/admin-access";
 
-export async function currentUserIsSubtitleAdmin(): Promise<boolean> {
+export async function getCurrentAccess() {
 	const user = await currentUser();
-	return hasSubtitleAdminRole(user?.privateMetadata);
+	if (!user) return null;
+	return { userId: user.id, ...adminAccessFor(user.privateMetadata) };
 }

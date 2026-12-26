@@ -18,5 +18,4 @@ export const clerkNextjsMock = {
 	Show: ({ children }: { children: ReactNode }) => children,
 	UserButton,
 	useAuth: () => ({ isSignedIn: true }),
-	useUser: () => ({ user: null }),
 };
