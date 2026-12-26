@@ -220,11 +220,14 @@ bun run update-popular-videos
 
 ## GA4 traffic report
 
-The `/admin/analytics` page shows the GA4 total and new user counts for the
-production hostname, with an estimated breakdown of first visits. Configure
-the GA4 read credentials above as production-only secrets in Vercel. The
-server requests `totalUsers` and `newUsers` for the entire date range.
-Both counts include suspected bots. The event breakdown is separate.
+The `/admin/analytics` page shows 7, 28 or 90 days of GA4 data for the
+production hostname. Configure the GA4 read credentials above as
+production-only secrets in Vercel. The server requests `totalUsers` and
+`newUsers` for the entire period and separately by day. The headline
+counts include suspected bots and deduplicate users across days. A missing
+day appears as a gap in the chart and a dash in the table. The donut shows
+the estimated breakdown of first visits, session starts or video starts as
+a share of the selected event's count over the same period.
 
 Run the report with the GA4 read credentials above. It requires no database
 connection. The default window is 28 days ending three days ago in Japan.

@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { trafficReportPeriod } from "../application/analytics/traffic";
 import * as analytics from "../infrastructure/analytics/google-analytics";
 import { clerkNextjsMock } from "../testing/clerk-nextjs-mock";
 
@@ -80,9 +81,10 @@ test("GA4のユーザー数と初回訪問の内訳を別の単位で表示す�
 		id: "viewer",
 		privateMetadata: { roles: ["analytics_viewer"] },
 	});
+	const period = trafficReportPeriod();
 	spyOn(analytics, "getTrafficReport").mockResolvedValue({
-		start: "2026-11-26",
-		end: "2026-12-23",
+		...period,
+		daily: [{ date: period.end, totalUsers: 58, newUsers: 6 }],
 		totalUsers: 1200,
 		newUsers: 25,
 		human: { first_visit: 21, session_start: 1500, video_start: 12 },
@@ -93,12 +95,46 @@ test("GA4のユーザー数と初回訪問の内訳を別の単位で表示す�
 		/<[^>]+>/g,
 		"",
 	);
-	expect(html).toContain("2026-11-26 〜 2026-12-23");
+	expect(html).toContain(`${period.start} 〜 ${period.end}`);
+	expect(html).toContain(`${period.end}58人6人`);
+	expect(html).toContain("初回訪問26件");
+	expect(html).toContain("80.8%");
 	expect(html).toContain("総ユーザー数1,200人");
 	expect(html).toContain("新規ユーザー数25人");
 	expect(html).toContain("一般 21件");
 	expect(html).toContain("AI経由 3件");
 	expect(html).toContain("Bot疑い 2件");
+});
+
+test("集計は指定可能な期間に限り、0件の割合や欠測日の人数を作らない", async () => {
+	currentUser.mockResolvedValue({
+		id: "viewer",
+		privateMetadata: { roles: ["analytics_viewer"] },
+	});
+	const noEvents = { first_visit: 0, session_start: 0, video_start: 0 };
+	const getReport = spyOn(analytics, "getTrafficReport").mockImplementation(
+		async (period = trafficReportPeriod()) => ({
+			...period,
+			daily: [{ date: period.end, totalUsers: null, newUsers: null }],
+			totalUsers: 1,
+			newUsers: 0,
+			human: noEvents,
+			aiReferral: noEvents,
+			suspectedBot: noEvents,
+		}),
+	);
+	for (const days of ["7", "90", "99999"]) {
+		const page = await AnalyticsPage({
+			searchParams: Promise.resolve({ days }),
+		});
+		const html = renderToStaticMarkup(page).replace(/<[^>]+>/g, "");
+		const period = trafficReportPeriod(days === "99999" ? 28 : Number(days));
+		expect(getReport).toHaveBeenLastCalledWith(period);
+		expect(html).toContain(`${period.end}——`);
+		expect(html).toContain("初回訪問0件");
+		expect(html).toContain("Bot疑い 0件—");
+		expect(html).not.toContain("NaN");
+	}
 });
 
 test("GA4失敗時は人数やAPIのエラー詳細を表示しない", async () => {

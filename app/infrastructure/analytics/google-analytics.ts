@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import {
 	classifyBrowserTraffic,
+	type DailyUsers,
 	trafficReportPeriod,
 } from "../../application/analytics/traffic";
 import { normalizeTalkId } from "../../domain/talk/id";
@@ -124,9 +125,7 @@ function isBrowserEvent(event: string): event is keyof typeof browserEvents {
 	return Object.hasOwn(browserEvents, event);
 }
 
-export async function getTrafficReport(
-	{ start, end } = trafficReportPeriod(Date.now()),
-) {
+export async function getTrafficReport({ start, end } = trafficReportPeriod()) {
 	const dateRanges = [{ startDate: start, endDate: end }];
 	const host = {
 		filter: {
@@ -140,17 +139,19 @@ export async function getTrafficReport(
 			inListFilter: { values: Object.keys(browserEvents) },
 		},
 	};
+	const usersRequest = {
+		dateRanges,
+		dimensionFilter: host,
+		metrics: [{ name: "totalUsers" }, { name: "newUsers" }],
+		keepEmptyRows: true,
+	};
 	const response = await requestAnalytics(
 		"batchRunReports",
 		JSON.stringify({
 			requests: [
-				// Users can visit through several channels. Ask GA4 for distinct counts over the whole period.
-				{
-					dateRanges,
-					dimensionFilter: host,
-					metrics: [{ name: "totalUsers" }, { name: "newUsers" }],
-					keepEmptyRows: true,
-				},
+				// Distinct users across the period cannot be recovered by summing daily counts.
+				usersRequest,
+				{ ...usersRequest, dimensions: [{ name: "date" }] },
 				{
 					dateRanges,
 					dimensionFilter: { andGroup: { expressions: [host, events] } },
@@ -165,12 +166,14 @@ export async function getTrafficReport(
 	const { reports } = (await response.json()) as {
 		reports?: RunReportResponse[];
 	};
-	const [users, traffic] = reports ?? [];
-	if (!users || !traffic) throw new Error("Incomplete GA4 traffic report.");
+	const [users, dailyUsers, traffic] = reports ?? [];
+	if (!users || !dailyUsers || !traffic)
+		throw new Error("Incomplete GA4 traffic report.");
 	return {
 		start,
 		end,
 		...readUserCounts(users),
+		daily: readDailyUsers(dailyUsers, start, end),
 		...aggregateBrowserTraffic(traffic),
 	};
 }
@@ -199,16 +202,48 @@ function countValue(value: string | undefined) {
 	return count;
 }
 
-export function readUserCounts(report: RunReportResponse) {
-	const rows = checkedRows(report);
-	const metrics = rows[0]?.metricValues;
-	if (rows.length !== 1 || metrics?.length !== 2) {
+type ReportRow = NonNullable<RunReportResponse["rows"]>[number];
+
+function userCounts({ metricValues: metrics }: ReportRow) {
+	if (metrics?.length !== 2) {
 		throw new Error("Missing GA4 user counts.");
 	}
 	return {
 		totalUsers: countValue(metrics[0].value),
 		newUsers: countValue(metrics[1].value),
 	};
+}
+
+export function readUserCounts(report: RunReportResponse) {
+	const rows = checkedRows(report);
+	if (rows.length !== 1) throw new Error("Missing GA4 user counts.");
+	return userCounts(rows[0]);
+}
+
+export function readDailyUsers(
+	report: RunReportResponse,
+	start: string,
+	end: string,
+) {
+	// GA4 can omit days without observations, even with keepEmptyRows.
+	const days = new Map<string, DailyUsers>();
+	const lastDay = Date.parse(end);
+	for (let time = Date.parse(start); time <= lastDay; time += 86_400_000) {
+		const date = new Date(time).toISOString().slice(0, 10);
+		days.set(date.replaceAll("-", ""), {
+			date,
+			totalUsers: null,
+			newUsers: null,
+		});
+	}
+	for (const row of checkedRows(report)) {
+		const day = days.get(row.dimensionValues?.[0]?.value ?? "");
+		if (!day || day.totalUsers !== null || row.dimensionValues?.length !== 1) {
+			throw new Error("Unexpected GA4 user date.");
+		}
+		Object.assign(day, userCounts(row));
+	}
+	return Array.from(days.values());
 }
 
 export function aggregateBrowserTraffic(report: RunReportResponse) {
