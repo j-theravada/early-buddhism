@@ -6,7 +6,7 @@ export function classifyBrowserTraffic(
 	os: string,
 	resolution: string,
 	language: string,
-): "human" | "aiReferral" | "otherBot" {
+): "human" | "aiReferral" | "suspectedBot" {
 	if (
 		channel === "AI Assistant" ||
 		/(?:^|\.)(?:chatgpt\.com|chat\.openai\.com|claude\.ai|perplexity\.ai|gemini\.google\.com|copilot\.microsoft\.com|grok\.com|chat\.deepseek\.com)$/i.test(
@@ -29,7 +29,7 @@ export function classifyBrowserTraffic(
 				language === "English" &&
 				resolution === "1280x1200"))
 	) {
-		return "otherBot";
+		return "suspectedBot";
 	}
 
 	return "human";
@@ -37,6 +37,9 @@ export function classifyBrowserTraffic(
 
 const japanDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" });
 
-export function japanDate(date: Date): string {
-	return japanDay.format(date);
+export function trafficReportPeriod(now: number) {
+	return {
+		start: japanDay.format(now - 30 * 86_400_000),
+		end: japanDay.format(now - 3 * 86_400_000),
+	};
 }

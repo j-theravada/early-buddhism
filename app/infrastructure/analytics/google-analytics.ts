@@ -174,7 +174,7 @@ export function aggregateBrowserTraffic({
 	const totals = {
 		human: { ...browserEvents },
 		aiReferral: { ...browserEvents },
-		otherBot: { ...browserEvents },
+		suspectedBot: { ...browserEvents },
 	};
 	for (const row of rows) {
 		const [event, channel, source, country, browser, os, resolution, language] =

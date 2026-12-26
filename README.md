@@ -215,44 +215,29 @@ Update the generated popular-video ranking with:
 bun run update-popular-videos
 ```
 
-## Traffic report
+## GA4 traffic report
 
-Run the report with the GA4 read credentials above. The default window is 28
-days ending three days ago in Japan. Both dates are inclusive.
+Run the report with the GA4 read credentials above. It requires no database
+connection. The default window is 28 days ending three days ago in Japan.
+Both dates are inclusive.
 
 ```bash
 bun run traffic:report
 bun run traffic:report 2026-11-26 2026-12-23
-GAKURIN_DATABASE_TARGET=turso bun run traffic:report
 ```
 
-The last command also reads the daily crawler counters using the existing
-Turso connection. Use a read-only token for reporting. Either source can be
-used alone. Missing data appears as `不明` and inapplicable cells as `—`.
+The report counts `first_visit`, `session_start` and `video_start` events on
+the production hostname. Each event falls into the first matching category.
 
-| Category            | Evidence                                                                           |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| 一般の訪問（推定）  | Remaining GA4 events on the production hostname, including any undetected bots     |
-| AI経由の訪問        | GA4 AI Assistant channel or a recognized AI session source, including tagged links |
-| AIクローラー        | Page requests claiming a known AI agent name, including user-triggered fetches     |
-| その他のBot（推定） | Other bot user agents on the server, and two suspected automation patterns in GA4  |
+- **AI経由の訪問** includes the GA4 AI Assistant channel and recognized AI
+  session sources, including tagged links.
+- **Bot疑い** includes Direct traffic from Chrome on Windows with either
+  China / Chinese / 1600×1600 or Singapore / English / 1280×1200.
+- **一般の訪問（推定）** includes the remaining events and may include undetected bots.
 
-GA4 columns count `first_visit`, `session_start` and `video_start` events. The
-two GA4 patterns require Direct traffic from Chrome on Windows with either
-China / Chinese / 1600×1600 or Singapore / English / 1280×1200. These
-site-specific estimates are applied at report time so historical periods can
-be compared using the same rules. No GA4 filters or events are changed.
-
-The production proxy counts matching page GETs before authentication and
-routing, including redirects and missing pages. It skips API requests, static
-assets and identifiable prefetches. The production build applies the Drizzle
-migration. Only the Japanese calendar date, a fixed crawler label and a count
-are stored. Counts are best effort and begin at deployment. Check the reported
-dates for partial coverage.
-
-`bot_requests` counts requests, including crawlers that never execute JavaScript.
-Do not add it to GA4 counts. The sources can overlap. A user agent can be
-spoofed and an AI fetch does not prove that the page was cited.
+These site-specific estimates apply at report time and leave GA4 data and
+filters unchanged. GA4 cannot tell us how often AI crawlers fetched a page
+or whether an AI answer cited it.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
