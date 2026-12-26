@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
+import { classifyBrowserTraffic } from "../../application/analytics/traffic";
 import { normalizeTalkId } from "../../domain/talk/id";
+import { SITE_URL } from "../../utils/seo";
 import {
 	getGoogleServiceAccountAccessToken,
 	normalizeGooglePrivateKey,
@@ -39,6 +41,13 @@ type TokenResponse = {
 };
 
 type RunReportResponse = {
+	rowCount?: number;
+	metadata?: {
+		dataLossFromOtherRow?: boolean;
+		samplingMetadatas?: { samplesReadCount?: string }[];
+		subjectToThresholding?: boolean;
+		timeZone?: string;
+	};
 	rows?: {
 		dimensionValues?: { value?: string }[];
 		metricValues?: { value?: string }[];
@@ -66,14 +75,10 @@ export function hasGoogleAnalyticsDataApiConfig(): boolean {
 	);
 }
 
-export async function getPopularTalkPageViews({
-	limit = 12,
-}: PopularTalkPageViewsOptions = {}): Promise<PopularTalkPageView[]> {
+async function runReport(body: string): Promise<RunReportResponse> {
 	const propertyResource = getPropertyResource();
 	const credentials = await getServiceAccountCredentials();
 	const accessToken = await getAccessToken(credentials);
-	const lookbackDays = getPopularVideoLookbackDays();
-
 	const response = await fetch(
 		`${DATA_API_BASE_URL}/${propertyResource}:runReport`,
 		{
@@ -82,45 +87,154 @@ export async function getPopularTalkPageViews({
 				Authorization: `Bearer ${accessToken}`,
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({
-				dateRanges: [
-					{
-						startDate: `${lookbackDays}daysAgo`,
-						endDate: "today",
-					},
-				],
-				dimensionFilter: {
-					filter: {
-						fieldName: "pagePath",
-						stringFilter: {
-							matchType: "BEGINS_WITH",
-							value: "/talks/",
-						},
-					},
-				},
-				dimensions: [{ name: "pagePath" }],
-				limit: Math.max(limit * 4, 20),
-				metrics: [{ name: "screenPageViews" }],
-				orderBys: [
-					{
-						desc: true,
-						metric: { metricName: "screenPageViews" },
-					},
-				],
-			}),
+			body,
 			cache: "no-store",
 		},
 	);
 
 	if (!response.ok) {
-		const body = await response.text();
+		const detail = await response.text();
 		throw new Error(
-			`GA4 Data API request failed: ${response.status} ${body.slice(0, 300)}`,
+			`GA4 Data API request failed: ${response.status} ${detail.slice(0, 300)}`,
 		);
 	}
 
 	// SAFETY: A successful GA4 runReport response owns this documented optional-field schema.
-	const data = (await response.json()) as RunReportResponse;
+	return (await response.json()) as RunReportResponse;
+}
+
+const browserDimensions = [
+	"eventName",
+	"sessionDefaultChannelGroup",
+	"sessionSource",
+	"country",
+	"browser",
+	"operatingSystem",
+	"screenResolution",
+	"language",
+];
+const browserEvents = { first_visit: 0, session_start: 0, video_start: 0 };
+
+function isBrowserEvent(event: string): event is keyof typeof browserEvents {
+	return Object.hasOwn(browserEvents, event);
+}
+
+export async function getBrowserTraffic(startDate: string, endDate: string) {
+	const report = await runReport(
+		JSON.stringify({
+			dateRanges: [{ startDate, endDate }],
+			dimensions: browserDimensions.map((name) => ({ name })),
+			metrics: [{ name: "eventCount" }],
+			dimensionFilter: {
+				andGroup: {
+					expressions: [
+						{
+							filter: {
+								fieldName: "hostName",
+								stringFilter: {
+									matchType: "EXACT",
+									value: new URL(SITE_URL).hostname,
+								},
+							},
+						},
+						{
+							filter: {
+								fieldName: "eventName",
+								inListFilter: {
+									values: Object.keys(browserEvents),
+								},
+							},
+						},
+					],
+				},
+			},
+			limit: 250000,
+		}),
+	);
+	return aggregateBrowserTraffic(report);
+}
+
+export function aggregateBrowserTraffic({
+	metadata,
+	rows = [],
+	rowCount,
+}: RunReportResponse) {
+	if (
+		metadata?.timeZone !== "Asia/Tokyo" ||
+		metadata.dataLossFromOtherRow ||
+		metadata.samplingMetadatas?.length ||
+		metadata.subjectToThresholding ||
+		rows.length !== (rowCount ?? 0)
+	) {
+		throw new Error(
+			"GA4の期間・集計精度を確認できません。対象期間を短くして再実行してください。",
+		);
+	}
+
+	const totals = {
+		human: { ...browserEvents },
+		aiReferral: { ...browserEvents },
+		otherBot: { ...browserEvents },
+	};
+	for (const row of rows) {
+		const [event, channel, source, country, browser, os, resolution, language] =
+			row.dimensionValues?.map((d) => d.value ?? "") ?? [];
+		const count = Number(row.metricValues?.[0]?.value || Number.NaN);
+		if (
+			!isBrowserEvent(event) ||
+			!Number.isSafeInteger(count) ||
+			count < 0 ||
+			row.dimensionValues?.length !== browserDimensions.length
+		) {
+			throw new Error("Unexpected GA4 traffic report row.");
+		}
+		const kind = classifyBrowserTraffic(
+			channel,
+			source,
+			country,
+			browser,
+			os,
+			resolution,
+			language,
+		);
+		totals[kind][event] += count;
+	}
+	return totals;
+}
+
+export async function getPopularTalkPageViews({
+	limit = 12,
+}: PopularTalkPageViewsOptions = {}): Promise<PopularTalkPageView[]> {
+	const lookbackDays = getPopularVideoLookbackDays();
+
+	const data = await runReport(
+		JSON.stringify({
+			dateRanges: [
+				{
+					startDate: `${lookbackDays}daysAgo`,
+					endDate: "today",
+				},
+			],
+			dimensionFilter: {
+				filter: {
+					fieldName: "pagePath",
+					stringFilter: {
+						matchType: "BEGINS_WITH",
+						value: "/talks/",
+					},
+				},
+			},
+			dimensions: [{ name: "pagePath" }],
+			limit: Math.max(limit * 4, 20),
+			metrics: [{ name: "screenPageViews" }],
+			orderBys: [
+				{
+					desc: true,
+					metric: { metricName: "screenPageViews" },
+				},
+			],
+		}),
+	);
 	return aggregateTalkPageViews(data).slice(0, limit);
 }
 

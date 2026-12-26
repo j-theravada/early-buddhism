@@ -14,6 +14,7 @@
 		"db:migrate:build": "bun run scripts/migrate-database-for-build.ts",
 		"db:migrate:local": "GAKURIN_DATABASE_TARGET=local drizzle-kit migrate",
 		"db:migrate:turso": "GAKURIN_DATABASE_TARGET=turso drizzle-kit migrate",
+		"traffic:report": "bun run scripts/traffic-report.ts",
 		"update-popular-videos": "bun run scripts/update-popular-videos.ts",
 		"prebuild": "bun run db:migrate:build && bun run generate-talks:build",
 		"build": "next build",

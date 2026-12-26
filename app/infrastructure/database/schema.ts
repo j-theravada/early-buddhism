@@ -116,3 +116,13 @@ export const transcriptChangeRequests = sqliteTable(
 		),
 	],
 );
+
+export const crawlerRequests = sqliteTable(
+	"crawler_requests",
+	{
+		day: text("day").notNull(),
+		crawler: text("crawler").notNull(),
+		requests: integer("requests").notNull(),
+	},
+	(table) => [primaryKey({ columns: [table.day, table.crawler] })],
+);
